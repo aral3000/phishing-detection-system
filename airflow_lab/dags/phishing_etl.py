@@ -1,10 +1,10 @@
 """DAG latihan: CSV harian -> bersihkan -> fitur URL -> SQLite -> periksa.
 
-Kerjakan TODO 4 dan 5 setelah tes TODO 1-3 di etl.py hijau.
+File ini hanya mengatur urutan dan jadwal. Isi setiap task ada di etl.py.
 """
 
 import sys
-from datetime import timedelta  # noqa: F401  (dipakai di TODO 5)
+from datetime import timedelta
 from pathlib import Path
 
 import pendulum
@@ -25,7 +25,7 @@ import etl  # noqa: E402
     # SQLite cuma sanggup satu penulis. Backfill tidak ikut batas ini, jadi pakai
     # --max-active-runs 1 di perintahnya.
     max_active_runs=1,
-    # TODO 5: setiap task diulang 2 kali kalau gagal, dengan jeda 10 detik.
+    # Setiap task diulang 2 kali kalau gagal, dengan jeda 10 detik.
     default_args={"retries": 2, "retry_delay": timedelta(seconds=10)},
     tags=["latihan"],
 )
@@ -35,31 +35,19 @@ def phishing_etl():
 
     @task
     def extract(ds=None):
-        rows = etl.read_rows(etl.SAMPLE_DIR / f"urls_{ds}.csv")
-        print(f"{ds}: {len(rows)} baris mentah")
-        path = etl.OUTPUT_DIR / ds / "raw.csv"
-        etl.write_rows(path, rows)
-        return str(path)
+        return etl.extract_day(ds)
 
     @task
     def transform(raw_path, ds=None):
-        raw = etl.read_rows(raw_path)
-        rows = etl.add_features(etl.clean(raw))
-        print(f"{ds}: {len(rows)} dari {len(raw)} baris lolos pembersihan")
-        path = etl.OUTPUT_DIR / ds / "features.csv"
-        etl.write_rows(path, rows)
-        return str(path)
+        return etl.transform_day(raw_path, ds)
 
     @task
     def load(features_path, ds=None):
-        etl.load(etl.read_rows(features_path), ds)
+        etl.load_day(features_path, ds)
 
     @task
     def quality_check(features_path, ds=None):
-        expected = len(etl.read_rows(features_path))
-        loaded = etl.count_loaded(ds)
-        print(f"{ds}: harapan {expected} baris, di database {loaded} baris")
-        etl.check_counts(expected, loaded)
+        etl.check_day(features_path, ds)
 
     raw_path = extract()
     features_path = transform(raw_path)

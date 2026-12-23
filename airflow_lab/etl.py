@@ -1,7 +1,6 @@
 """Fungsi ETL untuk latihan Airflow.
 
-Semua logika ada di sini, bukan di file DAG, supaya bisa dites tanpa Airflow.
-Kerjakan TODO 1 sampai 3, lalu jalankan:
+Semua logika ada di sini, bukan di file DAG, supaya bisa dites tanpa Airflow:
 
     python -m unittest discover -s tests -v
 """
@@ -25,23 +24,38 @@ DB_PATH = OUTPUT_DIR / "phishing.db"
 TABLE_COLUMNS = ["ds", "url", "label", *FEATURE_COLUMNS]
 
 
-# --- Bagian Anda -----------------------------------------------------------
+# --- Aturan pipeline -------------------------------------------------------
 
 
 def clean(rows):
-    """TODO 1: kembalikan hanya baris yang url DAN label-nya terisi.
+    """Kembalikan hanya baris yang url-nya bisa dibaca dan label-nya 0 atau 1.
 
     Setiap baris berbentuk {"url": "...", "label": "0" / "1" / ""}.
-    Teks yang isinya cuma spasi dianggap kosong. Label "0" adalah data sah.
+    Teks yang isinya cuma spasi dianggap kosong.
     """
-def clean(rows):
     hasil = []
     for row in rows:
-        if row["url"].strip() and row["label"].strip():
+        url, label = row["url"].strip(), row["label"].strip()
+        if url and label in ("0", "1") and can_parse(url):
             hasil.append(row)
     return hasil
 
+
+def check_dropped(total, kept):
+    """Hentikan run kalau lebih dari separuh baris terbuang saat dibersihkan."""
+    if kept == 0 or kept < total / 2:
+        raise ValueError(f"Hanya {kept} dari {total} baris yang bisa dipakai")
+
+
 def load(rows, ds, db_path=DB_PATH):
+    """Ganti isi tabel untuk tanggal ds dengan rows.
+
+    Idempotent: data lama tanggal itu dihapus dulu, jadi run ulang tidak dobel.
+    Hapus dan simpan ada di satu transaksi, jadi kalau gagal data lama kembali.
+    """
+    if not rows:
+        raise ValueError(f"Tidak ada baris untuk {ds}, data lama tidak diubah")
+
     daftar = []
     for row in rows:
         nilai = [ds]
@@ -56,28 +70,91 @@ def load(rows, ds, db_path=DB_PATH):
             daftar,
         )
 
+
 def check_counts(expected, loaded):
+    """Pastikan jumlah baris di database sama dengan hasil transform."""
     if expected == 0:
         raise ValueError(f"Tidak ada data: expected {expected}, loaded {loaded}")
     if expected != loaded:
         raise ValueError(f"Jumlah beda: expected {expected}, loaded {loaded}")
 
 
-# --- Sudah jadi, cukup dibaca ----------------------------------------------
+# --- Isi setiap task di DAG ------------------------------------------------
+
+
+def extract_day(ds):
+    """Salin CSV tanggal ds ke folder output, lalu kembalikan path-nya."""
+    if not ds:
+        raise ValueError(
+            "Run ini tidak punya tanggal data. Untuk mengulang satu tanggal, "
+            "pakai Clear pada run yang sudah ada, bukan Trigger."
+        )
+    rows = read_rows(SAMPLE_DIR / f"urls_{ds}.csv")
+    print(f"{ds}: {len(rows)} baris mentah")
+    path = OUTPUT_DIR / ds / "raw.csv"
+    write_rows(path, rows)
+    return str(path)
+
+
+def transform_day(raw_path, ds):
+    """Bersihkan data mentah, tambahkan fitur, lalu kembalikan path hasilnya."""
+    raw = read_rows(raw_path)
+    rows = add_features(clean(raw))
+    print(f"{ds}: {len(rows)} dari {len(raw)} baris lolos pembersihan")
+    check_dropped(len(raw), len(rows))
+    path = OUTPUT_DIR / ds / "features.csv"
+    write_rows(path, rows)
+    return str(path)
+
+
+def load_day(features_path, ds):
+    load(read_rows(features_path), ds, DB_PATH)
+
+
+def check_day(features_path, ds):
+    expected = len(read_rows(features_path))
+    loaded = count_loaded(ds, DB_PATH)
+    print(f"{ds}: harapan {expected} baris, di database {loaded} baris")
+    check_counts(expected, loaded)
+
+
+# --- Fungsi bantu ----------------------------------------------------------
 
 
 def read_rows(path):
-    with open(path, newline="", encoding="utf-8") as file:
-        return list(csv.DictReader(file))
+    # utf-8-sig juga bisa membaca CSV dari Excel, yang diawali tanda BOM.
+    with open(path, newline="", encoding="utf-8-sig") as file:
+        reader = csv.DictReader(file)
+        if not {"url", "label"} <= set(reader.fieldnames or []):
+            raise ValueError(f"{path}: kolom url dan label tidak ditemukan")
+        rows = []
+        for row in reader:
+            # DictReader memakai None kalau kolomnya kelebihan atau kurang.
+            if None in row or None in row.values():
+                raise ValueError(
+                    f"{path}, baris {reader.line_num}: jumlah kolom salah. "
+                    "URL yang berisi koma harus diapit tanda kutip."
+                )
+            rows.append(row)
+        return rows
 
 
 def write_rows(path, rows):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=list(rows[0]) if rows else [])
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]) if rows else ["url", "label"])
         writer.writeheader()
         writer.writerows(rows)
+
+
+def can_parse(url):
+    """False untuk URL rusak seperti http://[abc, supaya tidak menggagalkan sehari penuh."""
+    try:
+        extract_features(url)
+    except ValueError:
+        return False
+    return True
 
 
 def add_features(rows):
