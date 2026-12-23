@@ -1,0 +1,5 @@
+# Induk repo mengabaikan *.csv; sampel latihan ini tetap harus ikut.
+!sample_data/*.csv
+.venv/
+.airflow/
+output/
