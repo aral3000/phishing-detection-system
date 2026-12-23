@@ -26,7 +26,7 @@ import etl  # noqa: E402
     # --max-active-runs 1 di perintahnya.
     max_active_runs=1,
     # TODO 5: setiap task diulang 2 kali kalau gagal, dengan jeda 10 detik.
-    default_args={},
+    default_args={"retries": 2, "retry_delay": timedelta(seconds=10)},
     tags=["latihan"],
 )
 def phishing_etl():
@@ -61,11 +61,9 @@ def phishing_etl():
         print(f"{ds}: harapan {expected} baris, di database {loaded} baris")
         etl.check_counts(expected, loaded)
 
-    raw_path = extract()  # noqa: F841  (dipakai di TODO 4)
-    # TODO 4: sambungkan transform, load, dan quality_check.
-    #   - Hasil satu task bisa langsung dipakai sebagai argumen task berikutnya.
-    #   - quality_check harus menunggu load selesai. Untuk urutan tanpa kiriman
-    #     data, pakai:  task_a >> task_b
+    raw_path = extract()
+    features_path = transform(raw_path)
+    load(features_path) >> quality_check(features_path)
 
 
 pipeline = phishing_etl()

@@ -34,33 +34,33 @@ def clean(rows):
     Setiap baris berbentuk {"url": "...", "label": "0" / "1" / ""}.
     Teks yang isinya cuma spasi dianggap kosong. Label "0" adalah data sah.
     """
-    raise NotImplementedError("TODO 1: clean")
-
+def clean(rows):
+    hasil = []
+    for row in rows:
+        if row["url"].strip() and row["label"].strip():
+            hasil.append(row)
+    return hasil
 
 def load(rows, ds, db_path=DB_PATH):
-    """TODO 2: simpan rows ke tabel url_features untuk tanggal ds.
+    daftar = []
+    for row in rows:
+        nilai = [ds]
+        for kolom in TABLE_COLUMNS[1:]:
+            nilai.append(row[kolom])
+        daftar.append(nilai)
 
-    Syaratnya idempotent: dijalankan ulang untuk tanggal yang sama, hasilnya
-    tetap sama. Tidak boleh dobel, dan data tanggal lain tidak boleh hilang.
-
-    Petunjuk:
-        with connect(db_path) as conn:
-            conn.execute("... WHERE ds = ?", (ds,))
-            conn.executemany("INSERT INTO ...", daftar_nilai)
-
-    Urutan kolomnya ada di TABLE_COLUMNS. Pakai tanda tanya (?) untuk nilai,
-    jangan menempelkan nilai langsung ke teks SQL.
-    """
-    raise NotImplementedError("TODO 2: load")
-
+    with connect(db_path) as conn:
+        conn.execute("DELETE FROM url_features WHERE ds = ?", (ds,))
+        conn.executemany(
+            "INSERT INTO url_features VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            daftar,
+        )
 
 def check_counts(expected, loaded):
-    """TODO 3: raise ValueError kalau jumlahnya beda, atau kalau expected 0.
-
-    Tulis kedua angkanya di pesan error, karena pesan itu yang nanti Anda baca
-    di log Airflow.
-    """
-    raise NotImplementedError("TODO 3: check_counts")
+    if expected == 0:
+        raise ValueError(f"Tidak ada data: expected {expected}, loaded {loaded}")
+    if expected != loaded:
+        raise ValueError(f"Jumlah beda: expected {expected}, loaded {loaded}")
 
 
 # --- Sudah jadi, cukup dibaca ----------------------------------------------
